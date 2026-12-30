@@ -1196,7 +1196,7 @@ yuu.moving=false
 const roamers=[chair,...walkers,...residents]
 const cast=[yuu,...roamers]
 function clearPath(x,z,includeGuests=true){
- return free(x,z)&&(!includeGuests||guests.every(w=>Math.hypot(x-w.root.position.x,z-w.root.position.z)>.9))&&cast.every(({root:{position:p}})=>Math.hypot(x-p.x,z-p.z)>.87)
+ return free(x,z)&&clearJelly(x,z)&&(!includeGuests||guests.every(w=>Math.hypot(x-w.root.position.x,z-w.root.position.z)>.9))&&cast.every(({root:{position:p}})=>Math.hypot(x-p.x,z-p.z)>.87)
 }
 function poseCast(w){
  const swing=w.moving?Math.sin(w.phase)*(w.elder?.32:.41):0
@@ -1313,7 +1313,7 @@ const guests=guestStyles.map(([corner,coat,hair,accent,size],i)=>{
  return Object.assign(w,{corner,path,dest:(index+1)%path.length,wait:0,blocked:0,speed:[.96,1.12,.89,1.04][i],stride:0})
 })
 function guestSpace(w,x,z){
- return free(x,z)&&z<=-2.5&&cast.every(a=>Math.hypot(x-a.root.position.x,z-a.root.position.z)>.93)
+ return free(x,z)&&clearJelly(x,z)&&z<=-2.5&&cast.every(a=>Math.hypot(x-a.root.position.x,z-a.root.position.z)>.93)
   &&guests.every(a=>a===w||Math.hypot(x-a.root.position.x,z-a.root.position.z)>.95)
   &&Math.hypot(x-cam.position.x,z-cam.position.z)>.89
 }
@@ -1437,22 +1437,70 @@ function makeJelly(){
   g.addColorStop(0,'#040424ed');g.addColorStop(1,'#04042400');c.fillStyle=g;c.fillRect(0,0,64,64)
  })}))
  shade.rotation.x=-pi/2;shade.position.y=.025;root.add(shade)
- let elapsed=0
- return dt=>{
-  elapsed+=dt
-  const step=elapsed/.68,i=Math.floor(step),u=step-i
-  // Horizontal travel only during flight. Compress and rebound at floor contact.
-  const t=Math.min(1,u/.76),a=(i+t+.5)*pi/4
-  const h=4*t*(1-t),s=1+.06*h-.19*Math.sin(pi*(u-t*.76)/.24)
-  root.position.set(1.36*Math.cos(a),0,11.48+.12*Math.cos(2*a))
+ const p=root.position
+ p.set(1.26,0,11.68)
+ const walker={root,path:[]}
+ const lobby=n=>Math.abs(n.x)<1.6&&n.z>11.5&&n.z<12.8
+ const arcade=n=>n.z>4&&Math.abs(n.x)>4
+ const corners=Object.values(centers).map(x=>n=>Math.abs(n.x-x)<2.6&&n.z<-6)
+ const tour=[]
+ function plan(){
+  if(!tour.length){
+   const stops=[...corners,arcade]
+   while(stops.length)tour.push(stops.splice(Math.floor(Math.random()*stops.length),1)[0])
+   tour.push(lobby)
+  }
+  chooseWalk(walker,tour[0])
+  // Try another area if people have closed off the route.
+  if(!walker.path.length)tour.push(tour.shift())
+ }
+ let phase=0,hops=0
+ function move(dt){
+  const old=phase
+  phase+=dt/.68
+  if(phase>=1){phase-=1;hops++}
+  const flight=Math.min(1,phase/.76)
+  const delta=flight-(phase<old?0:Math.min(1,old/.76))
+  if(delta<=0)return
+  // Greet arrivals for one circuit, then pick new stops across the hall.
+  if(hops>=8&&!walker.path.length){
+   if(old>0&&phase>=old)return
+   plan()
+  }
+  const q=walker.path[0]
+  const a=(hops+flight+.5)*pi/4
+  const t=q?Math.min(1,1.38*delta/Math.sqrt(distance2(p,q))):0
+  const x=q?p.x+(q.x-p.x)*t:1.36*Math.cos(a)
+  const z=q?p.z+(q.z-p.z)*t:11.6+.12*Math.cos(2*a)
+  if(!q&&hops>=8)return
+  if(distance2(cam.position,{x,z})<1||cast.some(w=>distance2(w.root.position,{x,z})<1)||
+     guests.some(w=>distance2(w.root.position,{x,z})<1)){
+   walker.path.length=0
+   hops=Math.max(8,hops)
+   return
+  }
+  p.set(x,0,z)
+  if(t===1){
+   walker.path.shift()
+   if(!walker.path.length)tour.shift()
+  }
+ }
+ function pose(){
+  const t=Math.min(1,phase/.76)
+  const h=4*t*(1-t),s=1+.06*h-.19*Math.sin(pi*(phase-t*.76)/.24)
   const dx=cam.position.x-root.position.x,dz=cam.position.z-root.position.z
   root.rotation.y=Math.atan2(dx,dz)
-  body.position.y=h*(i%4===1?.67:.42)
+  body.position.y=h*(hops%4===1?.67:.42)
   body.scale.set(1/Math.sqrt(s),s,1/Math.sqrt(s))
   shade.scale.setScalar(1.39+.2*h);shade.material.opacity=1-.55*h
  }
+ return {position:p,move,pose}
 }
-const hopJelly=makeJelly()
+const yoshimu=makeJelly()
+function clearJelly(x,z){
+ const p=yoshimu.position
+ return (x-p.x)**2+(z-p.z)**2>1
+}
 
 // Walkable grid built once from the actual hall, including booths added to the ledger.
 const distance2=(a,b)=>(a.x-b.x)**2+(a.z-b.z)**2
@@ -1471,7 +1519,7 @@ function openLine(p,q,margin=0){
  const grid=new Map()
  for(let x=left+1;x<right-.7;x+=.75)for(let z=endZ+1;z<rear-.7;z+=.75){
   const node={x,z,links:[]}
-  if(!free(x,z)||!openLine(node,node,.13))continue
+  if(!free(x,z)||!clearJelly(x,z)||!openLine(node,node,.13))continue
   for(const [a,b] of [[x,z-.75],[x-.75,z],[x-.75,z-.75],[x-.75,z+.75]]){
    const other=grid.get(a+','+b)
    if(other&&openLine(node,other,.12)){node.links.push(other);other.links.push(node)}
@@ -1480,31 +1528,42 @@ function openLine(p,q,margin=0){
  }
 }
 for(const w of roamers)Object.assign(w,{path:[],pause:2.5+Math.random()*3.5,speed:1.04+Math.random()*.29,moving:false})
-function chooseWalk(w){
+// The flattened jelly needs extra clearance around booth corners.
+const jellyMargin=.33
+for(const n of floorNodes)n.wideLinks=n.links.filter(q=>openLine(n,q,jellyMargin))
+function chooseWalk(w,region=null){
+ const margin=region?jellyMargin:.1
  const p=w.root.position
  const others=cast.filter(a=>a!==w),obstacles=[cam.position,...others.map(a=>a.root.position),...guests.map(a=>a.root.position)]
  const goals=others.map(a=>a.path?.at(-1)||a.root.position)
+ function clearSegment(from,q,radius2){
+  const len=distance2(from,q)
+  return obstacles.every(a=>{
+   const t=len?T.MathUtils.clamp(((a.x-from.x)*(q.x-from.x)+(a.z-from.z)*(q.z-from.z))/len,0,1):0
+   return (from.x+(q.x-from.x)*t-a.x)**2+(from.z+(q.z-from.z)*t-a.z)**2>=radius2
+  })
+ }
  const start={x:p.x,z:p.z,depth:0}
  const queue=[]
  for(const n of floorNodes){
   const d=distance2(n,p)
   n.prev=null
   n.busy=obstacles.some(a=>distance2(n,a)<1.18)
-  if(!n.busy&&d<1.6&&openLine(p,n,.1)){
+  if(!n.busy&&d<1.6&&openLine(p,n,margin)&&(!region||clearSegment(p,n,1))){
    n.prev=start;n.depth=1;queue.push(n)
   }
  }
  // Sample uniformly among reachable stops, reserving space at each destination.
- const limit=10+Math.floor(Math.random()*19)
+ const limit=region?Infinity:10+Math.floor(Math.random()*19)
  let goal,count=0
  for(let i=0;i<queue.length;i++){
   const n=queue[i]
-  if(distance2(n,p)>16&&goals.every(a=>distance2(n,a)>12)&&obstacles.every(a=>distance2(n,a)>4)){
+  if((!region||region(n))&&distance2(n,p)>(region ? .25 : 16)&&goals.every(a=>distance2(n,a)>12)&&obstacles.every(a=>distance2(n,a)>4)){
    count++
    if(Math.random()<1/count)goal=n
   }
   if(n.depth>=limit)continue
-  for(const a of n.links)if(!a.busy&&!a.prev){
+  for(const a of region?n.wideLinks:n.links)if(!a.busy&&!a.prev&&(!region||clearSegment(n,a,1))){
    a.prev=n;a.depth=n.depth+1;queue.push(a)
   }
  }
@@ -1517,11 +1576,8 @@ function chooseWalk(w){
   let i=0
   for(;i<path.length-1;i++){
    const q=path[i]
-   if(!openLine(from,q,.1))continue
-   if(obstacles.every(a=>{
-    const t=T.MathUtils.clamp(((a.x-from.x)*(q.x-from.x)+(a.z-from.z)*(q.z-from.z))/distance2(from,q),0,1)
-    return (from.x+(q.x-from.x)*t-a.x)**2+(from.z+(q.z-from.z)*t-a.z)**2>1.05
-   }))break
+   if(!openLine(from,q,margin))continue
+   if(clearSegment(from,q,1.05))break
   }
   from=path[i];w.path.push(from);path.length=i
  }
@@ -1535,7 +1591,7 @@ function wander(w,dt){
  const p=w.root.position,q=w.path[0],d=Math.sqrt(distance2(p,q))
  const step=Math.min(d,w.speed*dt),t=d?step/d:1
  const x=p.x+(q.x-p.x)*t,z=p.z+(q.z-p.z)*t
- if(!free(x,z)||(x-cam.position.x)**2+(z-cam.position.z)**2<.91**2||
+ if(!free(x,z)||!clearJelly(x,z)||(x-cam.position.x)**2+(z-cam.position.z)**2<.91**2||
     cast.some(a=>a!==w&&distance2(a.root.position,{x,z})<1)||
     guests.some(a=>distance2(a.root.position,{x,z})<.94**2)){
   // Yield rather than taking alternating tiny steps behind another walker.
@@ -1554,7 +1610,7 @@ function wander(w,dt){
 }
 // Keep map jumps on the same side of the wall, clear of moving characters.
 function landing(pos){
- if(cast.every(w=>distance2(w.root.position,pos)>1))return pos
+ if(clearJelly(pos.x,pos.z)&&cast.every(w=>distance2(w.root.position,pos)>1))return pos
  for(let r=.3;r<=3.1;r+=.3)for(let j=0;j<16;j++){
   const a=pos.yaw+j*pi/8,x=pos.x+r*Math.cos(a),z=pos.z+r*Math.sin(a)
   if(clearPath(x,z)&&openLine(pos,{x,z}))return {x,z}
@@ -1846,6 +1902,7 @@ function update(dt){
   if(clearPath(p.x,nz))p.z=nz
   for(const person of roamers)wander(person,h)
   for(const guest of guests)moveGuest(guest,h)
+  yoshimu.move(h)
  }
  if(x||z||look||p.z<front)$('#hint').hidden=true
  cam.rotation.set(pitch,-yaw,0,'YXZ')
@@ -1871,7 +1928,7 @@ function frame(t){
  requestAnimationFrame(frame)
  const dt=T.MathUtils.clamp((t-prev)/1000,0,.085);prev=t
  if(dialog.open||talk.open||document.hidden)return
- update(dt);hopJelly(dt);poseGuests();animatePeople(t/1000,dt);motions.forEach(fn=>fn(t/1000));renderer.render(scene,cam)
+ update(dt);yoshimu.pose();poseGuests();animatePeople(t/1000,dt);motions.forEach(fn=>fn(t/1000));renderer.render(scene,cam)
 }
 resize();go(start);requestAnimationFrame(frame)
 </script></body></html>
